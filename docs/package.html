@@ -251,21 +251,35 @@
     </div>
 
     <script>
-        let biocondaData = [];
-        
-        // Load the bioconda data
-        async function loadBiocondaData() {
-            try {
-                const response = await fetch('bioconda_cache/bioconda.json');
-                biocondaData = await response.json();
-                console.log(`Loaded ${biocondaData.length} packages`);
-                loadPackageDetails();
-            } catch (error) {
-                console.error('Error loading bioconda data:', error);
-                showError('Error loading package data. Please try again later.');
-            }
+        // Escape text for safe insertion into HTML
+        function escapeHtml(value) {
+            return String(value == null ? '' : value).replace(/[&<>"']/g, ch => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            }[ch]));
         }
-        
+
+        // Fetch a single package record (small per-package file, not the 19MB aggregate)
+        async function fetchPackage(packageName) {
+            const candidates = [packageName];
+            if (packageName.toLowerCase() !== packageName) {
+                candidates.push(packageName.toLowerCase());
+            }
+            for (const name of candidates) {
+                try {
+                    const response = await fetch(`bioconda_cache/${encodeURIComponent(name)}.json`);
+                    if (response.ok) return await response.json();
+                    if (response.status !== 404) {
+                        throw new Error(`HTTP ${response.status}`);
+                    }
+                } catch (error) {
+                    // Network/parse error: report rather than treat as "not found"
+                    console.error('Error loading package data:', error);
+                    throw error;
+                }
+            }
+            return null; // all candidates 404'd
+        }
+
         // Get package name from URL parameters
         function getPackageNameFromURL() {
             const urlParams = new URLSearchParams(window.location.search);
@@ -284,34 +298,30 @@
             document.getElementById('packageContainer').innerHTML = `
                 <div class="not-found">
                     <h2>Package Not Found</h2>
-                    <p>The package "${packageName}" was not found in the bioconda repository.</p>
+                    <p>The package "${escapeHtml(packageName)}" was not found in the bioconda repository.</p>
                     <a href="index.html" class="external-link" style="margin-top: 20px;">Return to Search</a>
                 </div>
             `;
         }
-        
-        // Format file size
-        function formatFileSize(bytes) {
-            if (!bytes) return 'N/A';
-            const sizes = ['B', 'KB', 'MB', 'GB'];
-            const i = Math.floor(Math.log(bytes) / Math.log(1024));
-            return Math.round(bytes / Math.pow(1024, i) * 100) / 100 + ' ' + sizes[i];
-        }
-        
+
         // Load and display package details
         async function loadPackageDetails() {
             const packageName = getPackageNameFromURL();
-            
+
             if (!packageName) {
                 showError('No package specified.');
                 return;
             }
-            
-            // Find the package in the data
-            const packageData = biocondaData.find(pkg => 
-                pkg.name && pkg.name.toLowerCase() === packageName.toLowerCase()
-            );
-            
+
+            // Fetch just this package's record
+            let packageData;
+            try {
+                packageData = await fetchPackage(packageName);
+            } catch (error) {
+                showError('Error loading package data. Please try again later.');
+                return;
+            }
+
             if (!packageData) {
                 showNotFound(packageName);
                 return;
@@ -320,32 +330,31 @@
             // Update page title
             document.title = `${packageData.name} - Biocondor`;
             
-            // Build external links
+            // Build external links (href values are escaped for attribute context)
             const externalLinks = [];
-            if (packageData.html_url) {
-                externalLinks.push(`<a href="${packageData.html_url}" class="external-link" target="_blank">Anaconda.org</a>`);
-            }
-            if (packageData.home && packageData.home !== 'None') {
-                externalLinks.push(`<a href="${packageData.home}" class="external-link" target="_blank">Homepage</a>`);
-            }
-            if (packageData.doc_url) {
-                externalLinks.push(`<a href="${packageData.doc_url}" class="external-link" target="_blank">Documentation</a>`);
-            }
-            if (packageData.dev_url) {
-                externalLinks.push(`<a href="${packageData.dev_url}" class="external-link" target="_blank">Source Code</a>`);
-            }
-            
-            // Build platforms list
-            const platforms = Object.keys(packageData.platforms || {});
-            const platformTags = platforms.map(platform => 
-                `<span class="platform-tag">${platform}</span>`
+            const addLink = (url, label) => {
+                if (url && url !== 'None') {
+                    externalLinks.push(`<a href="${escapeHtml(url)}" class="external-link" target="_blank" rel="noopener noreferrer">${label}</a>`);
+                }
+            };
+            addLink(packageData.html_url, 'Anaconda.org');
+            addLink(packageData.home, 'Homepage');
+            addLink(packageData.doc_url, 'Documentation');
+            addLink(packageData.dev_url, 'Source Code');
+
+            // Build platforms list (per-package files use conda_platforms; aggregate used platforms)
+            const platforms = Array.isArray(packageData.conda_platforms)
+                ? packageData.conda_platforms
+                : Object.keys(packageData.platforms || {});
+            const platformTags = platforms.map(platform =>
+                `<span class="platform-tag">${escapeHtml(platform)}</span>`
             ).join('');
-            
+
             // Build versions list (sorted with latest first)
             const versions = packageData.versions || [];
             const sortedVersions = [...versions].reverse();
-            const versionsList = sortedVersions.map(version => 
-                `<div class="version-item">${version}</div>`
+            const versionsList = sortedVersions.map(version =>
+                `<div class="version-item">${escapeHtml(version)}</div>`
             ).join('');
             
             // Load binaries list
@@ -356,7 +365,7 @@
                     const binariesText = await binariesResponse.text();
                     const binariesList = binariesText.split('\n')
                         .filter(line => line.trim())
-                        .map(binary => `<div class="version-item">${binary.trim()}</div>`)
+                        .map(binary => `<div class="version-item">${escapeHtml(binary.trim())}</div>`)
                         .join('');
                     if (binariesList) {
                         binariesContent = `
@@ -374,18 +383,21 @@
             }
             
             // Build the package details HTML
+            const nameText = escapeHtml(packageData.name);
+            const nameUrl = encodeURIComponent(packageData.name);
+            const badge = kind => `https://anaconda.org/bioconda/${nameUrl}/badges/${kind}.svg`;
             const packageHTML = `
-                <div class="package-name">${packageData.name}</div>
+                <div class="package-name">${nameText}</div>
                 <div style="margin-bottom: 20px;">
-                    <img src="https://anaconda.org/bioconda/${packageData.name}/badges/version.svg" alt="Version" style="margin-right: 10px;">
-                    <img src="https://anaconda.org/bioconda/${packageData.name}/badges/license.svg" alt="License" style="margin-right: 10px;">
-                    <img src="https://anaconda.org/bioconda/${packageData.name}/badges/downloads.svg" alt="Downloads" style="margin-right: 10px;">
-                    <img src="https://anaconda.org/bioconda/${packageData.name}/badges/latest_release_date.svg" alt="Latest Release Date">
+                    <img src="${badge('version')}" alt="Version" style="margin-right: 10px;">
+                    <img src="${badge('license')}" alt="License" style="margin-right: 10px;">
+                    <img src="${badge('downloads')}" alt="Downloads" style="margin-right: 10px;">
+                    <img src="${badge('latest_release_date')}" alt="Latest Release Date">
                 </div>
-                
+
                 ${packageData.summary ? `
                 <div class="package-summary">
-                    ${packageData.summary}
+                    ${escapeHtml(packageData.summary)}
                 </div>
                 ` : ''}
                 
@@ -424,7 +436,7 @@
         }
         
         // Load data when page loads
-        window.addEventListener('load', loadBiocondaData);
+        window.addEventListener('load', loadPackageDetails);
     </script>
 </body>
 </html>
