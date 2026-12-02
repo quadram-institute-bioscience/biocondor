@@ -97,6 +97,22 @@
             border-left: 4px solid var(--dark-orange);
         }
 
+        .stale-banner {
+            background: #fdecea;
+            color: #7b241c;
+            border: 1px solid #e6b0aa;
+            border-left: 4px solid #b03a2e;
+            border-radius: 10px;
+            padding: 16px 20px;
+            margin-bottom: 25px;
+            font-size: 1rem;
+            line-height: 1.5;
+        }
+
+        .stale-banner strong {
+            font-weight: 600;
+        }
+
         .info-grid {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
@@ -285,6 +301,18 @@
             const urlParams = new URLSearchParams(window.location.search);
             return urlParams.get('package');
         }
+
+        // Fetch the small list of packages no longer in bioconda (best-effort)
+        async function fetchStaleSet() {
+            try {
+                const response = await fetch('bioconda_cache/stale-packages.json');
+                if (!response.ok) return new Set();
+                const names = await response.json();
+                return new Set(Array.isArray(names) ? names : []);
+            } catch (error) {
+                return new Set();
+            }
+        }
         
         // Show error message
         function showError(message) {
@@ -313,10 +341,13 @@
                 return;
             }
 
-            // Fetch just this package's record
-            let packageData;
+            // Fetch this package's record and the stale list in parallel
+            let packageData, staleSet;
             try {
-                packageData = await fetchPackage(packageName);
+                [packageData, staleSet] = await Promise.all([
+                    fetchPackage(packageName),
+                    fetchStaleSet(),
+                ]);
             } catch (error) {
                 showError('Error loading package data. Please try again later.');
                 return;
@@ -326,6 +357,8 @@
                 showNotFound(packageName);
                 return;
             }
+
+            const isStale = staleSet.has(packageData.name);
             
             // Update page title
             document.title = `${packageData.name} - Biocondor`;
@@ -386,8 +419,17 @@
             const nameText = escapeHtml(packageData.name);
             const nameUrl = encodeURIComponent(packageData.name);
             const badge = kind => `https://anaconda.org/bioconda/${nameUrl}/badges/${kind}.svg`;
+            const staleBanner = isStale ? `
+                <div class="stale-banner">
+                    ⚠ <strong>No longer in bioconda.</strong>
+                    This package is not in the current bioconda-recipes list. The
+                    information below is retained from the last time it was cached
+                    and may be out of date; it may have been removed or renamed.
+                </div>
+            ` : '';
             const packageHTML = `
                 <div class="package-name">${nameText}</div>
+                ${staleBanner}
                 <div style="margin-bottom: 20px;">
                     <img src="${badge('version')}" alt="Version" style="margin-right: 10px;">
                     <img src="${badge('license')}" alt="License" style="margin-right: 10px;">

@@ -185,6 +185,20 @@
             font-weight: 600;
         }
 
+        .stale-badge {
+            display: inline-block;
+            background: #b03a2e;
+            color: #FFFFFF;
+            font-size: 11px;
+            font-weight: 600;
+            padding: 2px 8px;
+            border-radius: 12px;
+            margin-left: 8px;
+            vertical-align: middle;
+            text-transform: uppercase;
+            letter-spacing: 0.03em;
+        }
+
         footer {
             margin-top: 30px;
             text-align: center;
@@ -341,9 +355,13 @@
                 const platforms = platformsArr.length ? escapeHtml(platformsArr.join(', ')) : 'N/A';
                 const summary = pkg.summary || 'No description available';
 
+                const staleBadge = pkg.stale
+                    ? '<span class="stale-badge" title="This package is no longer in bioconda">⚠ No longer in bioconda</span>'
+                    : '';
+
                 return `
                     <div class="result-item" data-package="${escapeHtml(pkg.name)}">
-                        <div class="result-name">${highlightText(pkg.name, query)}</div>
+                        <div class="result-name">${highlightText(pkg.name, query)}${staleBadge}</div>
                         <div class="result-version">Latest version: ${escapeHtml(pkg.latest_version || 'N/A')}</div>
                         <div class="result-summary">${highlightText(summary, query)}</div>
                         <div class="result-platforms">Platforms: ${platforms}</div>
