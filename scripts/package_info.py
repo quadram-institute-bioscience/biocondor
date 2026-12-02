@@ -147,7 +147,7 @@ opt_parser.add_argument('-p', '--package', help="Package name")
 
 opt_parser.add_argument('-c', '--cachedir',
                         help='Path to the cache directory[default: {}]'.format(os.path.join(script_dir, '../bioconda_cache')),
-                        default=os.path.join(script_dir, '../biocondor_cache'))
+                        default=os.path.join(script_dir, '../docs/bioconda_cache'))
  
 opt_parser.add_argument('-v', '--verbose',
                         help='Increase output verbosity',

@@ -2,6 +2,8 @@
 DIR="./data/versions"
 SCRIPT="./scripts/bioconda-binaries"
 OUTDIR="./data/binaries"
+PUBLISH_DIR="./docs/binaries"
+DO_PUBLISH=1
 CACHE_DIR_ARG=""
 RESOLVED_CACHE_DIR=""
 PLAN_FILE=""
@@ -22,9 +24,13 @@ Options:
   --image IMAGE            Docker image to use (default: $DOCKER_IMAGE)
   --platform PLATFORM      Docker platform (default: $DOCKER_PLATFORM; empty for native)
   --dir DIR                Input directory with version .txt files (default: $DIR)
-  --outdir DIR             Output directory for binary lists (default: $OUTDIR)
+  --outdir DIR             Work directory for versioned binary lists (default: $OUTDIR)
+  --publish-dir DIR        Website directory for unversioned per-package lists,
+                           one <package>.txt per package from its latest version
+                           (default: $PUBLISH_DIR). This is what the site serves.
+  --no-publish             Only build the versioned work dir; skip the website copy
   --cache-dir DIR          Cache directory with package .json files for download sorting
-                           (default: \$CACHE_DIR, ./biocondor_cache, or ./biocondor-cache)
+                           (default: \$CACHE_DIR, ./docs/bioconda_cache, or ./biocondor_cache)
   -h, --help               Show this help message
 EOF
 }
@@ -65,6 +71,15 @@ while [[ $# -gt 0 ]]; do
       CACHE_DIR_ARG="$2"
       shift 2
       ;;
+    --publish-dir)
+      [[ $# -ge 2 ]] || { echo "ERROR: --publish-dir requires an argument" >&2; exit 1; }
+      PUBLISH_DIR="$2"
+      shift 2
+      ;;
+    --no-publish)
+      DO_PUBLISH=0
+      shift
+      ;;
     -h|--help)
       usage
       exit 0
@@ -92,6 +107,7 @@ fi
 
 DIR="${DIR%/}"
 OUTDIR="${OUTDIR%/}"
+PUBLISH_DIR="${PUBLISH_DIR%/}"
 
 mkdir -p "$OUTDIR"
 if [[ ! -e "$SCRIPT" ]]; then
@@ -105,7 +121,7 @@ fi
 
 echo "Will use files in $DIR"
 
-# Resolve cache directory: --cache-dir -> $CACHE_DIR -> ./biocondor_cache -> ./biocondor-cache
+# Resolve cache directory: --cache-dir -> $CACHE_DIR -> ./docs/bioconda_cache -> ./biocondor_cache
 resolve_cache_dir() {
   if [[ -n "$CACHE_DIR_ARG" ]]; then
     if [[ -d "$CACHE_DIR_ARG" ]]; then
@@ -123,15 +139,15 @@ resolve_cache_dir() {
     echo "ERROR: \$CACHE_DIR directory not found: $CACHE_DIR (falling back to alphabetical order)" >&2
     return 1
   fi
+  if [[ -d "./docs/bioconda_cache" ]]; then
+    RESOLVED_CACHE_DIR="./docs/bioconda_cache"
+    return 0
+  fi
   if [[ -d "./biocondor_cache" ]]; then
     RESOLVED_CACHE_DIR="./biocondor_cache"
     return 0
   fi
-  if [[ -d "./biocondor-cache" ]]; then
-    RESOLVED_CACHE_DIR="./biocondor-cache"
-    return 0
-  fi
-  echo "ERROR: No cache directory found (checked --cache-dir, \$CACHE_DIR, ./biocondor_cache, ./biocondor-cache); falling back to alphabetical order" >&2
+  echo "ERROR: No cache directory found (checked --cache-dir, \$CACHE_DIR, ./docs/bioconda_cache, ./biocondor_cache); falling back to alphabetical order" >&2
   return 1
 }
 
@@ -757,3 +773,77 @@ else
     bar_draw "R${round} ${package}=${ver}"
   done 3< "$PLAN_FILE"
 fi
+
+# ---------------------------------------------------------------------------
+# Publish to the website directory.
+#
+# The work dir ($OUTDIR) keeps one versioned file per package *version*
+# (<pkg>_<ver>.txt) so Round 2 and resume/skip work. The site, however, serves
+# one unversioned file per package: docs/binaries/<pkg>.txt. This pass derives
+# that by copying each package's LATEST version into $PUBLISH_DIR, so running
+# this script leaves the website ready with no extra manual step.
+# ---------------------------------------------------------------------------
+publish_latest() {
+  [[ $DO_PUBLISH -eq 1 ]] || return 0
+  mkdir -p "$PUBLISH_DIR"
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$OUTDIR" "$PUBLISH_DIR" <<'PYEOF'
+import os
+import re
+import shutil
+import sys
+
+outdir, pubdir = sys.argv[1], sys.argv[2]
+
+PRE_TAGS = {"dev": -4, "alpha": -3, "beta": -2, "pre": -2, "rc": -1}
+
+def ver_key(v):
+    out = []
+    for p in re.findall(r"\d+|[a-zA-Z]+", v):
+        if p.isdigit():
+            out.append((2, int(p), ""))
+        else:
+            pl = p.lower()
+            out.append((0, PRE_TAGS[pl], pl) if pl in PRE_TAGS else (1, 0, pl))
+    out.append((1, 0, ""))
+    return out
+
+# Group <pkg>_<ver>.txt files by package, keeping the highest version of each.
+latest = {}  # pkg -> (ver, filename)
+for fn in os.listdir(outdir):
+    if not fn.endswith(".txt") or "_" not in fn:
+        continue
+    pkg, ver = fn[:-4].rsplit("_", 1)
+    if not pkg or not ver:
+        continue
+    cur = latest.get(pkg)
+    if cur is None or ver_key(ver) > ver_key(cur[0]):
+        latest[pkg] = (ver, fn)
+
+published = 0
+for pkg, (ver, fn) in latest.items():
+    shutil.copyfile(os.path.join(outdir, fn), os.path.join(pubdir, pkg + ".txt"))
+    published += 1
+print(f"Published {published} package binary lists to {pubdir}")
+PYEOF
+  else
+    # Fallback without python3: pick the lexically greatest version per package.
+    local file base pkg ver last_pkg best_ver best_file
+    last_pkg=""; best_ver=""; best_file=""
+    for file in $(ls "$OUTDIR"/*_*.txt 2>/dev/null | sort); do
+      base=${file##*/}; base=${base%.txt}
+      pkg=${base%_*}; ver=${base##*_}
+      [[ -n "$pkg" && -n "$ver" ]] || continue
+      if [[ "$pkg" != "$last_pkg" ]]; then
+        [[ -n "$best_file" ]] && cp "$best_file" "$PUBLISH_DIR/$last_pkg.txt"
+        last_pkg="$pkg"; best_ver="$ver"; best_file="$file"
+      elif [[ "$ver" > "$best_ver" ]]; then
+        best_ver="$ver"; best_file="$file"
+      fi
+    done
+    [[ -n "$best_file" ]] && cp "$best_file" "$PUBLISH_DIR/$last_pkg.txt"
+    echo "Published package binary lists to $PUBLISH_DIR (fallback mode)"
+  fi
+}
+
+publish_latest

@@ -36,8 +36,26 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 CACHE_DIR = REPO_ROOT / "docs" / "bioconda_cache"
 DEFAULT_INPUT = CACHE_DIR  # a directory of per-package JSON files
 DEFAULT_OUTPUT = CACHE_DIR / "search-index.json"
+DEFAULT_RECIPES = REPO_ROOT / "bioconda-recipes" / "recipes"
+DEFAULT_STALE = CACHE_DIR / "stale-packages.json"
 # Per-package files that are outputs, not packages, and must not be indexed.
-EXCLUDED_STEMS = {"bioconda", "search-index"}
+EXCLUDED_STEMS = {"bioconda", "search-index", "stale-packages"}
+
+
+def write_json(path: Path, obj) -> None:
+    """Atomically write *obj* as compact JSON to *path*."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    with tmp.open("w", encoding="utf-8") as fh:
+        json.dump(obj, fh, ensure_ascii=False, separators=(",", ":"))
+    os.replace(tmp, path)
+
+
+def live_recipe_names(recipes_dir: Path) -> set[str] | None:
+    """Names of recipes currently in bioconda-recipes, or None if unavailable."""
+    if not recipes_dir.is_dir():
+        return None
+    return {p.name for p in recipes_dir.iterdir() if p.is_dir()}
 
 
 def platforms_of(pkg: dict) -> list[str]:
@@ -98,6 +116,12 @@ def main(argv: list[str] | None = None) -> int:
                         help=f"Per-package cache dir OR aggregate JSON (default: {DEFAULT_INPUT})")
     parser.add_argument("-o", "--output", type=Path, default=DEFAULT_OUTPUT,
                         help=f"Slim index to write (default: {DEFAULT_OUTPUT})")
+    parser.add_argument("-r", "--recipes-dir", type=Path, default=DEFAULT_RECIPES,
+                        help=f"Live bioconda recipes dir, for stale marking (default: {DEFAULT_RECIPES})")
+    parser.add_argument("--stale-output", type=Path, default=DEFAULT_STALE,
+                        help=f"List of stale package names to write (default: {DEFAULT_STALE})")
+    parser.add_argument("--no-stale", action="store_true",
+                        help="Skip stale marking even if a recipes dir is present")
     args = parser.parse_args(argv)
 
     if not args.input.exists():
@@ -115,14 +139,28 @@ def main(argv: list[str] | None = None) -> int:
     # Stable, name-sorted output keeps diffs small between runs.
     index.sort(key=lambda r: r["name"].lower())
 
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    tmp = args.output.with_suffix(args.output.suffix + ".tmp")
-    with tmp.open("w", encoding="utf-8") as fh:
-        json.dump(index, fh, ensure_ascii=False, separators=(",", ":"))
-    os.replace(tmp, args.output)
+    # Mark packages that are cached but no longer in bioconda-recipes as stale.
+    stale_names = []
+    live = None if args.no_stale else live_recipe_names(args.recipes_dir)
+    if live is not None:
+        for r in index:
+            if r["name"] not in live:
+                r["stale"] = True
+                stale_names.append(r["name"])
+        print(f"Marked {len(stale_names)} stale packages "
+              f"(cached but not in {args.recipes_dir})")
+    else:
+        print(f"No recipes dir at {args.recipes_dir}: skipping stale marking.")
 
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    write_json(args.output, index)
     out_mb = os.path.getsize(args.output) / 1e6
     print(f"Wrote {len(index)} packages to {args.output} ({out_mb:.1f} MB)")
+
+    # Always write the stale list (empty when nothing stale / no recipes dir) so
+    # package.html has a stable file to fetch.
+    write_json(args.stale_output, stale_names)
+    print(f"Wrote {len(stale_names)} stale names to {args.stale_output}")
     return 0
 
 

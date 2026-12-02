@@ -34,7 +34,9 @@ def loadJsonFile(pathname):
 
 # Get script directory, and assume cache_dir is in ./bioconda_cache
 script_dir = os.path.dirname(os.path.realpath(__file__))
-default_cache_dir = os.path.join(script_dir, '../bioconda_cache')
+default_cache_dir = os.path.join(script_dir, '../docs/bioconda_cache')
+# Files in the cache dir that are outputs, not packages, and must not be treated as packages.
+NON_PACKAGE_STEMS = {"bioconda", "search-index", "stale-packages"}
 
 
 # Script arguments
@@ -78,11 +80,11 @@ counters = {"total": 0, "has_key": 0, "is_defined":0, "is_string": 0, "is_valid"
 strings = {}
 
 bioconda = []
-# Read all files in opt.cachedir to bioconda
-for root, dirs, files in os.walk(opt.cachedir):
-    for name in files:
-        if name.endswith('.json'):
-            bioconda.append(name.replace('.json', ''))
+# Read the per-package JSON files in opt.cachedir (top level only; skip any
+# nested dirs such as .ipynb_checkpoints and the non-package output files).
+for name in os.listdir(opt.cachedir):
+    if name.endswith('.json') and name[:-5] not in NON_PACKAGE_STEMS:
+        bioconda.append(name.replace('.json', ''))
 for package_name in bioconda:
     counters['total'] += 1
     package = loadJsonFile(opt.cachedir + '/' + package_name + '.json')

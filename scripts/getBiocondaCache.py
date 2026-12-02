@@ -130,7 +130,8 @@ def download_recipe(session, recipe, output_dir):
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("-o", "--output", default="biocondor_cache", help="Output directory")
+    parser.add_argument("-o", "--output", default="docs/bioconda_cache",
+                        help="Output directory (default: docs/bioconda_cache, the canonical cache the website serves)")
     parser.add_argument("-l", "--log", default="biocondor_cache.log", help="Log file")
     parser.add_argument("-j", "--jobs", type=int, default=12, help="Concurrent downloads (default: 12)")
     parser.add_argument("--refresh", action="store_true",

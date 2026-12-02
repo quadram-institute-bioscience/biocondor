@@ -76,8 +76,8 @@ opt_parser = argparse.ArgumentParser(description='Generate BioCondor cache')
 
 
 opt_parser.add_argument('-c', '--cachedir',
-                        help='Path to the cache directory[default: {}]'.format(os.path.join(script_dir, '../bioconda_cache')),
-                        default=os.path.join(script_dir, '../bioconda_cache'))
+                        help='Path to the cache directory[default: {}]'.format(os.path.join(script_dir, '../docs/bioconda_cache')),
+                        default=os.path.join(script_dir, '../docs/bioconda_cache'))
 
 opt_parser.add_argument('-r', '--regex',
                         help="Regular expression",
